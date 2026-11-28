@@ -34,6 +34,12 @@ for (const gap of [0, 1, 3, 5, 6, 7, 8, 20]) {
   const middle = 'keep\n'.repeat(gap);
   check('before\na\n' + middle + 'b\nafter\n', 'before\nx\n' + middle + 'y\nafter\n');
 }
+// The large-middle integer path also needs adversarial repeated/Unicode cases.
+for (let i = 0; i < 128; i++) {
+  const a = Array.from({ length: 130 + random(30) }, () => words[random(words.length)]).join('');
+  const b = Array.from({ length: 130 + random(30) }, () => words[random(words.length)]).join('');
+  check(a, b);
+}
 for (const invalid of [null, 0, '', {}, { old: '', new: null }]) assert.throws(() => run(invalid), TypeError);
 const cases = JSON.parse(readFileSync(resolve(kit, 'practice/input/cases.json'), 'utf8'));
 const expected = JSON.parse(readFileSync(resolve(kit, 'practice/reference/expected.json'), 'utf8'));

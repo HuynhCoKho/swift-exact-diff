@@ -1,4 +1,4 @@
-/** Exact makefun-diff/1 patches using a numeric Myers frontier and trace. */
+/** Exact makefun-diff/1 patches using a numeric Myers frontier and sparse keep history. */
 
 function linesOf(text) {
   const lines = [];
@@ -12,8 +12,8 @@ function linesOf(text) {
   return lines;
 }
 
-// Counts consumed, with -1 denoting an unreachable diagonal. Each row's j
-// represents k=-d+2*j. Store numeric endpoints instead of copying linked paths.
+// Only kept segments need a history: the patch orders the edits between them
+// as deletions then insertions. Frontier endpoints still follow exact Myers.
 function middleRuns(a, b, prefix, oldEnd, newEnd) {
   const n = oldEnd - prefix;
   const m = newEnd - prefix;
@@ -44,45 +44,58 @@ function middleRuns(a, b, prefix, oldEnd, newEnd) {
     if (!shared) return [['-', n], ['+', m]];
     tokenOffset = 0;
   }
-  const trace = [new Int32Array([0])];
-  let distance = 0;
+  const offset = n + m + 1;
+  const frontier = new Int32Array(2 * offset + 1);
+  frontier.fill(-1);
+  const heads = new Int32Array(frontier.length);
+  frontier[offset] = 0;
+  // Packed [old start, new start, length, previous head]. Zero is no head;
+  // other heads are one plus their offset into this array.
+  const keeps = [];
+  let finalHead = 0;
   search: for (let d = 1; d <= n + m; d++) {
-    const prev = trace[d - 1];
-    const row = new Int32Array(d + 1);
-    trace.push(row);
-    for (let j = 0, k = -d; j <= d; j++, k += 2) {
-      const removed = j > 0 ? prev[j - 1] : -1;
-      const added = j < d ? prev[j] : -1;
+    for (let k = -d; k <= d; k += 2) {
+      const at = offset + k;
+      const removed = frontier[at - 1];
+      const added = frontier[at + 1];
       const dx = removed >= 0 && removed < n ? removed + 1 : -1;
       const ix = added >= 0 && added - k <= m ? added : -1;
-      let x = dx >= ix ? dx : ix;
-      if (x < 0) { row[j] = -1; continue; }
+      const deletion = dx >= ix;
+      let x = deletion ? dx : ix;
+      if (x < 0) { frontier[at] = -1; continue; }
       let y = x - k;
+      const start = x;
+      let head = heads[deletion ? at - 1 : at + 1];
       while (x < n && y < m && oldTokens[tokenOffset + x] === newTokens[tokenOffset + y]) { x++; y++; }
-      row[j] = x;
-      if (x === n && y === m) { distance = d; break search; }
+      if (x > start) {
+        const nextHead = keeps.length + 1;
+        keeps.push(start, start - k, x - start, head);
+        head = nextHead;
+      }
+      frontier[at] = x;
+      heads[at] = head;
+      if (x === n && y === m) { finalHead = head; break search; }
     }
   }
-  const reversed = [];
-  let x = n;
-  let y = m;
-  for (let d = distance; d > 0; d--) {
-    const k = x - y;
-    const j = (k + d) / 2;
-    const prev = trace[d - 1];
-    const removed = j > 0 ? prev[j - 1] : -1;
-    const added = j < d ? prev[j] : -1;
-    const dx = removed >= 0 && removed < n ? removed + 1 : -1;
-    const ix = added >= 0 && added - k <= m ? added : -1;
-    const deletion = dx >= ix;
-    const beforeSnake = deletion ? dx : ix;
-    const kept = x - beforeSnake;
-    if (kept) reversed.push(['=', kept]);
-    reversed.push([deletion ? '-' : '+', 1]);
-    x = deletion ? removed : added;
-    y = x - (deletion ? k - 1 : k + 1);
+  const chain = [];
+  for (let head = finalHead; head; head = keeps[head + 2]) chain.push(head - 1);
+  const runs = [];
+  let x = 0;
+  let y = 0;
+  for (let i = chain.length - 1; i >= 0; i--) {
+    const at = chain[i];
+    const oldStart = keeps[at];
+    const newStart = keeps[at + 1];
+    const length = keeps[at + 2];
+    if (oldStart > x) runs.push(['-', oldStart - x]);
+    if (newStart > y) runs.push(['+', newStart - y]);
+    runs.push(['=', length]);
+    x = oldStart + length;
+    y = newStart + length;
   }
-  return reversed.reverse();
+  if (x < n) runs.push(['-', n - x]);
+  if (y < m) runs.push(['+', m - y]);
+  return runs;
 }
 
 function written(op, line) {
